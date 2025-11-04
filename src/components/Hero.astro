@@ -1,0 +1,62 @@
+---
+import { Button } from '@/components/ui/button';
+---
+
+<section class="relative min-h-screen flex items-center justify-center px-4">
+  <div class="max-w-4xl mx-auto text-center space-y-8 z-10 relative">
+    <h1 class="text-5xl md:text-7xl font-bold tracking-tight">
+      <span class="bg-clip-text text-transparent bg-linear-to-r from-white via-gray-200 to-gray-400">
+        The AI CEO That Never Sleeps
+      </span>
+    </h1>
+
+    <p class="text-xl md:text-2xl text-gray-300 max-w-2xl mx-auto leading-relaxed">
+      Autonomous decision-making, strategic planning, and business execution powered by advanced AI.
+      Transform your organization with an AI executive that scales infinitely.
+    </p>
+
+    <div class="pt-4">
+      <Button
+        id="join-waitinglist-btn"
+        size="lg"
+        className="text-lg px-8 py-6 bg-white text-black hover:bg-gray-200 font-semibold shadow-lg hover:shadow-xl transition-all"
+        client:load
+      >
+        Join Waiting List
+      </Button>
+    </div>
+  </div>
+</section>
+
+<script>
+  // Wait for modal to be available
+  function setupWaitingListButton() {
+    const button = document.getElementById('join-waitinglist-btn');
+    if (button && (window as any).openWaitingListModal) {
+      button.addEventListener('click', () => {
+        (window as any).openWaitingListModal();
+      });
+    } else {
+      // Retry if not available yet
+      setTimeout(setupWaitingListButton, 100);
+    }
+  }
+
+  // Initialize when DOM is ready
+  if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', setupWaitingListButton);
+  } else {
+    setupWaitingListButton();
+  }
+</script>
+
+<style>
+  section {
+    position: relative;
+  }
+
+  /* Ensure text is readable over the background */
+  h1, p {
+    text-shadow: 0 2px 10px rgba(0, 0, 0, 0.5);
+  }
+</style>

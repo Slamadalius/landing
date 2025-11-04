@@ -1,0 +1,374 @@
+<div id="visualizer-container" class="audio-visualizer-background">
+  <canvas id="visualizer-canvas"></canvas>
+  <!-- Fixed blur overlay that won't scroll away -->
+  <div class="fixed-blur-overlay"></div>
+</div>
+
+<script>
+  import * as THREE from 'three';
+  import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer.js';
+  import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
+  import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
+  import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
+  import vertexShader from '@/shaders/vertex.glsl?raw';
+  import fragmentShader from '@/shaders/fragment.glsl?raw';
+
+  class AudioVisualizerScene {
+    container: HTMLElement | null = null;
+    canvas: HTMLCanvasElement | null = null;
+    scene: THREE.Scene | null = null;
+    camera: THREE.PerspectiveCamera | null = null;
+    renderer: THREE.WebGLRenderer | null = null;
+    composer: any = null;
+    mesh: THREE.Mesh | null = null;
+    starField: THREE.Points | null = null;
+    uniforms: any = null;
+    clock: THREE.Clock | null = null;
+    isInitialized: boolean = false;
+    animationId: number | null = null;
+    audioFrequency: number = 0;
+    // Mouse tracking for interaction
+    mouseX: number = 0;
+    mouseY: number = 0;
+    lastMouseX: number = 0;
+    lastMouseY: number = 0;
+    mouseVelocity: number = 0;
+    targetVelocity: number = 0;
+
+    constructor() {
+      this.init();
+    }
+
+    init() {
+      // Get container and canvas elements
+      this.container = document.getElementById('visualizer-container');
+      this.canvas = document.getElementById('visualizer-canvas') as HTMLCanvasElement;
+
+      if (!this.container || !this.canvas) {
+        console.error('Audio Visualizer Background: Container or canvas not found');
+        return;
+      }
+
+      // Force canvas to fill viewport
+      this.canvas.style.width = '100vw';
+      this.canvas.style.height = '100vh';
+
+      // Initialize Three.js scene
+      this.scene = new THREE.Scene();
+      this.clock = new THREE.Clock();
+
+      // Setup camera - positioned to show only top half of sphere
+      this.camera = new THREE.PerspectiveCamera(
+        45,
+        window.innerWidth / window.innerHeight,
+        0.1,
+        1000
+      );
+      // Move camera down (negative Y) and closer to see only top half
+      this.camera.position.set(0, -2, 6);
+      // Look at a point above center to frame the top of the sphere
+      this.camera.lookAt(0, 9, 0);
+
+      // Setup renderer
+      this.renderer = new THREE.WebGLRenderer({
+        canvas: this.canvas,
+        antialias: true,
+        alpha: false
+      });
+
+      const canvasWidth = this.canvas.clientWidth || window.innerWidth;
+      const canvasHeight = this.canvas.clientHeight || window.innerHeight;
+
+      this.renderer.setSize(canvasWidth, canvasHeight, false);
+      this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+      this.renderer.outputColorSpace = THREE.SRGBColorSpace;
+      this.renderer.setClearColor(0x000000);
+
+      // Initialize PostProcessor with bloom effect
+      this.composer = new EffectComposer(this.renderer);
+      const renderPass = new RenderPass(this.scene, this.camera);
+      this.composer.addPass(renderPass);
+
+      const bloomPass = new UnrealBloomPass(
+        new THREE.Vector2(canvasWidth, canvasHeight),
+        0.25, // strength
+        0.8,  // radius
+        0.3   // threshold
+      );
+      this.composer.addPass(bloomPass);
+
+      const outputPass = new OutputPass();
+      this.composer.addPass(outputPass);
+
+      // Create uniforms for shaders
+      this.uniforms = {
+        u_time: { value: 0.0 },
+        u_frequency: { value: 0.0 },
+        u_red: { value: 1.0 },
+        u_green: { value: 1.0 },
+        u_blue: { value: 1.0 },
+      };
+
+      // Create icosahedron mesh with custom shaders
+      const geometry = new THREE.IcosahedronGeometry(3, 30);
+      const material = new THREE.ShaderMaterial({
+        uniforms: this.uniforms,
+        vertexShader: vertexShader,
+        fragmentShader: fragmentShader,
+        wireframe: true,
+      });
+      this.mesh = new THREE.Mesh(geometry, material);
+      this.scene.add(this.mesh);
+
+      // Create starfield
+      this.createStarfield();
+
+      // Setup event listeners
+      this.setupEventListeners();
+
+      // Set initialization flag BEFORE starting animation
+      this.isInitialized = true;
+
+      // Start animation loop
+      this.animate();
+
+      console.log('Audio Visualizer Background: Initialized successfully');
+    }
+
+    createStarfield() {
+      if (!this.scene) return;
+
+      const starCount = 1000;
+      const starGeometry = new THREE.BufferGeometry();
+      const starPositions = new Float32Array(starCount * 3);
+
+      for (let i = 0; i < starCount; i++) {
+        const i3 = i * 3;
+        const radius = 50 + Math.random() * 50;
+        const theta = Math.random() * Math.PI * 2;
+        const phi = Math.acos(2 * Math.random() - 1);
+
+        starPositions[i3] = radius * Math.sin(phi) * Math.cos(theta);
+        starPositions[i3 + 1] = radius * Math.sin(phi) * Math.sin(theta);
+        starPositions[i3 + 2] = radius * Math.cos(phi);
+      }
+
+      starGeometry.setAttribute('position', new THREE.BufferAttribute(starPositions, 3));
+      const starMaterial = new THREE.PointsMaterial({
+        color: 0xffffff,
+        size: 0.5, // Increased from 0.2 for better visibility
+        sizeAttenuation: true,
+        transparent: true,
+        opacity: 1.0, // Fully opaque for better visibility through blur
+        blending: THREE.AdditiveBlending, // Add glow effect
+      });
+      this.starField = new THREE.Points(starGeometry, starMaterial);
+      this.scene.add(this.starField);
+    }
+
+    setupEventListeners() {
+      // Handle window resize
+      window.addEventListener('resize', this.onWindowResize.bind(this), false);
+
+      // Handle mouse movement for interaction
+      window.addEventListener('mousemove', this.onMouseMove.bind(this), false);
+
+      // Handle visibility change to pause/resume animation
+      document.addEventListener('visibilitychange', () => {
+        if (document.hidden && this.clock) {
+          this.clock.stop();
+        } else if (this.clock) {
+          this.clock.start();
+        }
+      });
+    }
+
+    onMouseMove(event: MouseEvent) {
+      // Normalize mouse position to -1 to 1 range
+      this.mouseX = (event.clientX / window.innerWidth) * 2 - 1;
+      this.mouseY = -(event.clientY / window.innerHeight) * 2 + 1;
+
+      // Calculate mouse movement (any movement triggers effect)
+      const deltaX = this.mouseX - this.lastMouseX;
+      const deltaY = this.mouseY - this.lastMouseY;
+      const moved = Math.sqrt(deltaX * deltaX + deltaY * deltaY);
+
+      // Set target velocity when mouse moves (will be smoothly interpolated)
+      if (moved > 0.001) { // Small threshold to detect movement
+        this.targetVelocity = 25; // Reduced from 50 for more subtle effect
+      } else {
+        this.targetVelocity = 0; // Target 0 when not moving
+      }
+
+      // Update last position
+      this.lastMouseX = this.mouseX;
+      this.lastMouseY = this.mouseY;
+    }
+
+    onWindowResize() {
+      if (!this.camera || !this.renderer || !this.canvas || !this.composer) return;
+
+      const canvasWidth = this.canvas.clientWidth || window.innerWidth;
+      const canvasHeight = this.canvas.clientHeight || window.innerHeight;
+
+      // Update camera aspect ratio
+      this.camera.aspect = canvasWidth / canvasHeight;
+      this.camera.updateProjectionMatrix();
+
+      // Update renderer and composer size
+      this.renderer.setSize(canvasWidth, canvasHeight, false);
+      this.composer.setSize(canvasWidth, canvasHeight);
+
+      console.log('Resized to:', canvasWidth, 'x', canvasHeight);
+    }
+
+    animate() {
+      if (!this.isInitialized || !this.clock || !this.composer || !this.mesh) return;
+
+      this.animationId = requestAnimationFrame(this.animate.bind(this));
+
+      const deltaTime = 0.016; // Fixed 60fps (16ms)
+      const time = performance.now() * 0.001; // Convert to seconds
+
+      // Smoothly interpolate to target velocity (prevents snapping)
+      const lerpFactor = 0.1; // Lower = smoother transition (0.05-0.15 is good range)
+      this.mouseVelocity += (this.targetVelocity - this.mouseVelocity) * lerpFactor;
+
+      // Use smoothed velocity as audio frequency
+      this.audioFrequency = this.mouseVelocity;
+
+      // Decay target velocity for smooth fade out
+      this.targetVelocity *= 0.98;
+
+      // Update uniforms
+      if (this.uniforms) {
+        this.uniforms.u_time.value = time;
+        this.uniforms.u_frequency.value = this.audioFrequency;
+      }
+
+      // Add gentle rotation when not active (low frequency)
+      if (this.audioFrequency < 10) {
+        this.mesh.rotation.y += deltaTime * 0.03;
+        this.mesh.rotation.x += deltaTime * 0.015;
+      }
+
+      // Render with post-processing (bloom effect)
+      this.composer.render();
+    }
+
+    updateAudioFrequency(frequency: number) {
+      this.audioFrequency = frequency;
+    }
+
+    updateColor(r: number, g: number, b: number) {
+      if (this.uniforms) {
+        this.uniforms.u_red.value = r;
+        this.uniforms.u_green.value = g;
+        this.uniforms.u_blue.value = b;
+      }
+    }
+
+    dispose() {
+      // Cancel animation frame
+      if (this.animationId) {
+        cancelAnimationFrame(this.animationId);
+        this.animationId = null;
+      }
+
+      // Dispose geometries and materials
+      if (this.mesh) {
+        if (this.mesh.geometry) this.mesh.geometry.dispose();
+        if (this.mesh.material) {
+          const material = this.mesh.material as THREE.Material;
+          material.dispose();
+        }
+      }
+
+      if (this.starField) {
+        if (this.starField.geometry) this.starField.geometry.dispose();
+        if (this.starField.material) {
+          const material = this.starField.material as THREE.Material;
+          material.dispose();
+        }
+      }
+
+      if (this.renderer) {
+        this.renderer.dispose();
+      }
+
+      // Remove event listeners
+      window.removeEventListener('resize', this.onWindowResize.bind(this));
+      window.removeEventListener('mousemove', this.onMouseMove.bind(this));
+
+      console.log('Audio Visualizer Background: Disposed');
+    }
+  }
+
+  // Initialize the scene when the DOM is loaded
+  let visualizerScene: AudioVisualizerScene | null = null;
+
+  function initializeScene() {
+    // Add a small delay to ensure DOM elements are fully rendered
+    setTimeout(() => {
+      visualizerScene = new AudioVisualizerScene();
+
+      // Make it globally accessible for external control
+      (window as any).audioVisualizer = visualizerScene;
+    }, 100);
+  }
+
+  // Wait for the DOM to be ready
+  if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', initializeScene);
+  } else {
+    initializeScene();
+  }
+
+  // Cleanup on page unload
+  window.addEventListener('beforeunload', () => {
+    if (visualizerScene) {
+      visualizerScene.dispose();
+    }
+  });
+</script>
+
+<style>
+  .audio-visualizer-background {
+    position: fixed;
+    top: 0;
+    left: 0;
+    width: 100vw;
+    height: 100vh;
+    z-index: 0;
+    overflow: hidden;
+    pointer-events: none; /* Allow interaction with content above */
+  }
+
+  #visualizer-canvas {
+    display: block !important;
+    width: 100% !important;
+    height: 100% !important;
+    position: absolute !important;
+    top: 0 !important;
+    left: 0 !important;
+  }
+
+  .fixed-blur-overlay {
+    position: absolute;
+    top: 0;
+    left: 0;
+    width: 100%;
+    height: 100%;
+    backdrop-filter: blur(2px);
+    background-color: rgba(0, 0, 0, 0.1);
+    z-index: 1;
+    pointer-events: none;
+  }
+
+  /* Ensure the background covers the full viewport */
+  :global(html, body) {
+    margin: 0;
+    padding: 0;
+    overflow-x: hidden;
+  }
+</style>
